@@ -45,6 +45,27 @@ def check_no_new_extrema(source, target, tol=1.0e-08):
     )
 
 
+def check_adjoint_consistency(source, target, test_function, method):
+    """
+    Check that a cofunction transfer is the adjoint of the primal transfer in the
+    opposite direction, i.e. :math:`\\langle T^*s, v\\rangle = \\langle s, Tv\\rangle`
+    for all :math:`v` in the target space.
+    """
+    for i, vt in enumerate(test_function.subfunctions):
+        vt.interpolate(sinusoid(vt.function_space().mesh()) + i)
+    transferred = fd.Function(source.function_space().dual())
+    transfer(test_function, transferred, method)
+    lhs = sum(
+        np.dot(t.dat.data_ro, v.dat.data_ro)
+        for t, v in zip(target.subfunctions, test_function.subfunctions, strict=True)
+    )
+    rhs = sum(
+        np.dot(s.dat.data_ro, v.dat.data_ro)
+        for s, v in zip(source.subfunctions, transferred.subfunctions, strict=True)
+    )
+    assert np.isclose(lhs, rhs)
+
+
 def mixed_sinusoid(space, mesh):
     f = fd.Function(space)
     f1, f2 = f.subfunctions
@@ -182,16 +203,20 @@ def test_transfer_same_mesh(source_mesh, method):
     assert np.isclose(fd.errornorm(expected, target), 0)
 
 
-@pytest.mark.skip(reason="See https://github.com/mesh-adaptation/animate/issues/114")
+# NOTE: The adjoint tests go from DG0 to CG1 cofunctions because the adjoint of
+#       interpolation is only well defined if the primal operator (CG1 to DG0) is.
+#       Interpolating DG0 to CG1 is ambiguous at cell boundaries, so the adjoint does
+#       not match.
+
+
 def test_transfer_same_mesh_adjoint(source_mesh, method):
-    Vs = fd.FunctionSpace(source_mesh, "CG", 1)
-    Vt = fd.FunctionSpace(source_mesh, "DG", 0)
-    source = fd.Function(Vs).interpolate(sinusoid(source_mesh))
+    Vs = fd.FunctionSpace(source_mesh, "DG", 0)
+    Vt = fd.FunctionSpace(source_mesh, "CG", 1)
+    source = fd.Cofunction(Vs.dual())
+    source.dat.data[:] = np.arange(source.dat.data.size) + 1.0
     target = fd.Cofunction(Vt.dual())
-    transfer(function2cofunction(source), target)
-    expected = fd.Function(Vt)
-    getattr(expected, method)(source)
-    assert np.isclose(fd.errornorm(function2cofunction(expected), target), 0)
+    transfer(source, target, method)
+    check_adjoint_consistency(source, target, fd.Function(Vt), method)
 
 
 def test_transfer_same_mesh_mixed(source_mesh, method):
@@ -208,19 +233,17 @@ def test_transfer_same_mesh_mixed(source_mesh, method):
     assert np.isclose(fd.errornorm(expected, target), 0)
 
 
-@pytest.mark.skip(reason="See https://github.com/mesh-adaptation/animate/issues/114")
 def test_transfer_same_mesh_mixed_adjoint(source_mesh, method):
-    P1 = fd.FunctionSpace(source_mesh, "CG", 1)
     P0 = fd.FunctionSpace(source_mesh, "DG", 0)
-    Vs = P1 * P1
-    Vt = P0 * P0
-    source = mixed_sinusoid(Vs, source_mesh)
+    P1 = fd.FunctionSpace(source_mesh, "CG", 1)
+    Vs = P0 * P0
+    Vt = P1 * P1
+    source = fd.Cofunction(Vs.dual())
+    for i, s in enumerate(source.subfunctions):
+        s.dat.data[:] = (i + 1) * (np.arange(s.dat.data.size) + 1.0)
     target = fd.Cofunction(Vt.dual())
-    transfer(function2cofunction(source), target, method)
-    expected = fd.Function(Vt)
-    for e, s in zip(expected.subfunctions, source.subfunctions, strict=True):
-        e.project(s)
-    assert np.isclose(fd.errornorm(function2cofunction(expected), target), 0)
+    transfer(source, target, method)
+    check_adjoint_consistency(source, target, fd.Function(Vt), method)
 
 
 # ---------------------------------------------------------------------------
