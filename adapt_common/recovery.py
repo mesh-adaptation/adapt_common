@@ -153,7 +153,7 @@ def recover_hessian(f, target_space=None, method="mixed_l2", **kwargs):
 
 @PETSc.Log.EventDecorator()
 def _recover_hessian_l2_mixed(f, solver_parameters=None, target_space=None):
-    mesh = f.ufl_domain()
+    mesh = ufl.domain.extract_unique_domain(f)
     if target_space is None:
         target_space = fd.TensorFunctionSpace(mesh, "CG", 1)
     rank = len(target_space.value_shape)
